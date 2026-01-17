@@ -12,9 +12,12 @@ Download files from VK document pages. Modern GUI with multi-threaded downloads.
 - Multi-language support (English, French, Russian)
 - Dark and light themes
 - Up to 32 parallel downloads
+- **Automatic resume for interrupted downloads** - Resume from where you left off
+- **Drag & drop support** - Drop URLs or text files directly into the app
 - Database to skip already downloaded files
 - Real-time progress tracking
-- Download history
+- **Download history with export** - Track all downloads and export to CSV/JSON
+- File size tracking in history
 
 ### Supported Formats
 
@@ -29,10 +32,18 @@ PDF, CBZ, CBR, JPG, PNG, GIF, MP3, MP4, MKV, FLAC, WAV, AVI, WEBM, DOC, DOCX, EP
 ## Installation
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/vk-downloader.git
-cd vk-downloader
+git clone https://github.com/L-at-nnes/Vk-dl-GUI.git
+cd Vk-dl-GUI
 pip install -r requirements.txt
 python main.py
+```
+
+### Quick Setup (Recommended)
+
+For automatic installation including optional features:
+
+```bash
+python setup.py
 ```
 
 Or use the install scripts:
@@ -56,10 +67,26 @@ python main.py
 ```
 
 The app has four sections:
-- **Simple Download** - Single URL
-- **Bulk Download** - Multiple URLs or text file
-- **History** - Past downloads
+- **Simple Download** - Single URL with drag & drop support
+- **Bulk Download** - Multiple URLs or drag & drop text files
+- **History** - Past downloads with export to CSV/JSON
 - **Settings** - Theme, language, defaults
+
+### Key Features
+
+#### Automatic Resume
+If a download is interrupted, the app will automatically resume from where it stopped. Partial files are saved with a `.part` extension and will be completed on the next attempt.
+
+#### Drag & Drop
+- **Simple Download**: Drag a URL or a text file containing URLs directly onto the URL field
+- **Bulk Download**: Drag multiple text files or URLs onto the text area
+- Works with Windows native drag & drop (no additional setup required)
+
+#### Download History
+- View all past downloads with timestamps, file sizes, and status
+- Export history to CSV for spreadsheet analysis
+- Export history to JSON for programmatic processing
+- Filter by status (success, skipped, failed)
 
 ### CLI
 

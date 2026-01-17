@@ -3,3 +3,4 @@ requests
 pyinstaller
 tqdm
 customtkinter
+windnd>=1.0.3; sys_platform == 'win32'

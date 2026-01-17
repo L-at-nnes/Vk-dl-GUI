@@ -75,6 +75,20 @@ class VKDownloaderEngine:
         return parse.unquote(parse.urlparse(url).path.split("/")[-1])
     
     def download_file(self, file_url, output_dir, source_url):
+        """
+        Download a single file with automatic resume support.
+        
+        Uses HTTP Range header to resume interrupted downloads.
+        Partial downloads are saved with .part extension.
+        
+        Args:
+            file_url: URL of the VK document page
+            output_dir: Directory to save the file
+            source_url: Source URL for history tracking
+            
+        Returns:
+            'downloaded' if successful, 'skipped' if already in database, None on error
+        """
         if self.stop_flag:
             return None
         
@@ -102,17 +116,52 @@ class VKDownloaderEngine:
             if self.on_current_file:
                 self.on_current_file(filename)
             
-            # Download the file
+            # Download the file with resume support
             filepath = os.path.join(output_dir, filename)
-            response = self.session.get(file_download_url, stream=True, timeout=self.timeout)
-            total_size = int(response.headers.get("content-length", 0))
+            temp_filepath = filepath + ".part"
             
             os.makedirs(output_dir, exist_ok=True)
             
-            downloaded = 0
-            with open(filepath, "wb") as f:
+            # Check for partial download
+            resume_byte_pos = 0
+            if os.path.exists(temp_filepath):
+                resume_byte_pos = os.path.getsize(temp_filepath)
+                self.log(f"Resuming from byte {resume_byte_pos} for {filename}", "detailed")
+            
+            # Request with Range header for resume support
+            headers = {}
+            if resume_byte_pos > 0:
+                headers['Range'] = f'bytes={resume_byte_pos}-'
+            
+            response = self.session.get(
+                file_download_url, 
+                stream=True, 
+                timeout=self.timeout, 
+                headers=headers
+            )
+            
+            # Handle 416 Range Not Satisfiable (file already complete)
+            if response.status_code == 416:
+                if os.path.exists(temp_filepath):
+                    os.rename(temp_filepath, filepath)
+                self.log(f"Downloaded: {filename} (resumed, already complete)", "minimal")
+                if self.use_database and self.db_manager:
+                    self.db_manager.add_downloaded_file(file_download_url, filename)
+                    self.db_manager.add_to_history(filename, source_url, file_download_url, "success")
+                return "downloaded"
+            
+            total_size = int(response.headers.get("content-length", 0))
+            if response.status_code == 206:  # Partial content
+                total_size += resume_byte_pos
+            
+            downloaded = resume_byte_pos
+            
+            # Write to temp file (append mode if resuming)
+            mode = "ab" if resume_byte_pos > 0 else "wb"
+            with open(temp_filepath, mode) as f:
                 for chunk in response.iter_content(chunk_size=8192):
                     if self.stop_flag:
+                        self.log(f"Download interrupted: {filename} (saved as .part for resume)", "normal")
                         return None
                     if chunk:
                         f.write(chunk)
@@ -120,17 +169,30 @@ class VKDownloaderEngine:
                         if total_size > 0 and self.on_file_progress:
                             self.on_file_progress(downloaded / total_size)
             
+            # Rename temp file to final name on success
+            if os.path.exists(temp_filepath):
+                if os.path.exists(filepath):
+                    os.remove(filepath)
+                os.rename(temp_filepath, filepath)
+            
             self.log(f"Downloaded: {filename}", "minimal")
             
             # Save to database
             if self.use_database and self.db_manager:
                 self.db_manager.add_downloaded_file(file_download_url, filename)
-                self.db_manager.add_to_history(filename, source_url, file_download_url, "success")
+                self.db_manager.add_to_history(filename, source_url, file_download_url, "success", downloaded)
             
             return "downloaded"
             
         except Exception as e:
             self.log(f"Error downloading {file_url}: {e}", "normal")
+            if self.db_manager:
+                self.db_manager.add_to_history(
+                    filename if 'filename' in locals() else "unknown", 
+                    source_url, 
+                    file_url, 
+                    "failed"
+                )
             return None
     
     def download_from_url(self, url, output_dir):

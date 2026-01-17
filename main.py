@@ -18,6 +18,7 @@ from src.translations import TRANSLATIONS, FILE_TYPES
 from src.database import DatabaseManager
 from src.downloader import VKDownloaderEngine
 from src.settings import SettingsManager
+from src.drag_drop import setup_drag_drop, parse_dropped_files, read_urls_from_file, is_valid_url
 
 
 class SpinboxFrame(ctk.CTkFrame):
@@ -204,7 +205,7 @@ class VKDownloaderApp(ctk.CTk):
         self.pages["simple_download"] = page
         page.grid_columnconfigure(0, weight=1)
         
-        # URL input
+        # URL input with drag & drop support
         url_frame = ctk.CTkFrame(page, fg_color="transparent")
         url_frame.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         url_frame.grid_columnconfigure(1, weight=1)
@@ -217,6 +218,19 @@ class VKDownloaderApp(ctk.CTk):
             url_frame, placeholder_text=self.tr("url_placeholder"), height=35
         )
         self.url_entry.grid(row=0, column=1, sticky="ew")
+        
+        # Setup drag & drop for URL entry
+        self.drag_drop_enabled = setup_drag_drop(self.url_entry, self.handle_drop_simple)
+        
+        # Info label for drag & drop
+        if self.drag_drop_enabled:
+            info_label = ctk.CTkLabel(
+                url_frame, 
+                text="💡 " + self.tr("drag_drop_hint"),
+                font=ctk.CTkFont(size=10),
+                text_color="gray"
+            )
+            info_label.grid(row=1, column=1, sticky="w", pady=(2, 0))
         
         # Options
         options_frame = ctk.CTkFrame(page)
@@ -387,9 +401,22 @@ class VKDownloaderApp(ctk.CTk):
             btn_frame, text=self.tr("clear_urls"), width=80, command=self.clear_urls
         ).pack(side="left")
         
-        # URL text area
+        # URL text area with drag & drop support
         self.bulk_urls_text = ctk.CTkTextbox(page, height=200)
         self.bulk_urls_text.grid(row=1, column=0, sticky="nsew", pady=10)
+        
+        # Setup drag & drop for bulk text area
+        self.bulk_drag_drop_enabled = setup_drag_drop(self.bulk_urls_text, self.handle_drop_bulk)
+        
+        # Info label for drag & drop
+        if self.bulk_drag_drop_enabled:
+            info_label = ctk.CTkLabel(
+                page, 
+                text="💡 " + self.tr("drag_drop_hint_bulk"),
+                font=ctk.CTkFont(size=10),
+                text_color="gray"
+            )
+            info_label.grid(row=1, column=0, sticky="ne", padx=10, pady=10)
         
         # Options
         options_frame = ctk.CTkFrame(page)
@@ -488,10 +515,19 @@ class VKDownloaderApp(ctk.CTk):
             font=ctk.CTkFont(size=18, weight="bold")
         ).pack(side="left")
         
+        # Export buttons
+        ctk.CTkButton(
+            header_frame, text=self.tr("export_json"), width=100, 
+            command=self.export_history_json
+        ).pack(side="right", padx=5)
+        ctk.CTkButton(
+            header_frame, text=self.tr("export_csv"), width=100, 
+            command=self.export_history_csv
+        ).pack(side="right")
         ctk.CTkButton(
             header_frame, text=self.tr("clear_history"), width=120, 
             command=self.clear_history
-        ).pack(side="right")
+        ).pack(side="right", padx=10)
         ctk.CTkButton(
             header_frame, text=self.tr("refresh"), width=100, 
             command=self.refresh_history
@@ -499,10 +535,10 @@ class VKDownloaderApp(ctk.CTk):
         
         self.history_frame = ctk.CTkScrollableFrame(page)
         self.history_frame.grid(row=1, column=0, sticky="nsew")
-        self.history_frame.grid_columnconfigure((0, 1, 2, 3), weight=1)
+        self.history_frame.grid_columnconfigure((0, 1, 2, 3, 4), weight=1)
         
         # Table headers
-        headers = [self.tr("date"), self.tr("filename"), self.tr("url"), self.tr("status")]
+        headers = [self.tr("date"), self.tr("filename"), self.tr("url"), self.tr("status"), self.tr("file_size")]
         for i, header in enumerate(headers):
             ctk.CTkLabel(
                 self.history_frame, text=header, 
@@ -516,7 +552,15 @@ class VKDownloaderApp(ctk.CTk):
         
         history = self.db.get_history(100)
         
-        for i, (date, filename, url, status) in enumerate(history, start=1):
+        for i, record in enumerate(history, start=1):
+            # Handle both old and new format
+            if len(record) >= 6:
+                date, filename, url, file_url, status, file_size = record
+            else:
+                # Old format compatibility
+                date, filename, url, status = record[:4]
+                file_size = 0
+            
             try:
                 dt = datetime.fromisoformat(date)
                 date_str = dt.strftime("%Y-%m-%d %H:%M")
@@ -525,7 +569,20 @@ class VKDownloaderApp(ctk.CTk):
             
             filename_display = filename[:40] + "..." if len(filename) > 40 else filename
             url_display = url[:30] + "..." if len(url) > 30 else url
-            status_color = {"success": "green", "skipped": "orange"}.get(status, "red")
+            status_color = {"success": "green", "skipped": "orange", "failed": "red"}.get(status, "gray")
+            
+            # Format file size
+            if file_size > 0:
+                if file_size < 1024:
+                    size_str = f"{file_size} B"
+                elif file_size < 1024 * 1024:
+                    size_str = f"{file_size / 1024:.1f} KB"
+                elif file_size < 1024 * 1024 * 1024:
+                    size_str = f"{file_size / (1024 * 1024):.1f} MB"
+                else:
+                    size_str = f"{file_size / (1024 * 1024 * 1024):.2f} GB"
+            else:
+                size_str = "-"
             
             ctk.CTkLabel(self.history_frame, text=date_str, anchor="w").grid(
                 row=i, column=0, sticky="ew", padx=5, pady=2
@@ -539,6 +596,9 @@ class VKDownloaderApp(ctk.CTk):
             ctk.CTkLabel(
                 self.history_frame, text=status, text_color=status_color, anchor="w"
             ).grid(row=i, column=3, sticky="ew", padx=5, pady=2)
+            ctk.CTkLabel(self.history_frame, text=size_str, anchor="w").grid(
+                row=i, column=4, sticky="ew", padx=5, pady=2
+            )
     
     def create_settings_page(self):
         page = ctk.CTkFrame(self.content_frame, fg_color="transparent")
@@ -685,6 +745,110 @@ class VKDownloaderApp(ctk.CTk):
             self.tr("detailed"): "detailed"
         }
         self.log_level = level_map.get(value, "normal")
+    
+    def handle_drop_simple(self, event):
+        """Handle drag & drop for simple download URL entry."""
+        try:
+            # Get dropped data
+            if hasattr(event, 'data'):
+                data = event.data
+            else:
+                data = event
+            
+            # Parse file paths
+            files = parse_dropped_files(data)
+            
+            if not files:
+                return
+            
+            first_file = files[0]
+            
+            # Check if it's a file or direct URL
+            if os.path.exists(first_file) and os.path.isfile(first_file):
+                # Read URLs from file
+                urls = read_urls_from_file(first_file)
+                if urls:
+                    self.url_entry.delete(0, tk.END)
+                    self.url_entry.insert(0, urls[0])
+                    self.add_log(f"Loaded URL from file: {os.path.basename(first_file)}", "normal")
+                else:
+                    self.add_log("No valid URLs found in file", "normal")
+            elif is_valid_url(first_file):
+                # Direct URL drop
+                self.url_entry.delete(0, tk.END)
+                self.url_entry.insert(0, first_file)
+                self.add_log("URL loaded from drag & drop", "normal")
+        except Exception as e:
+            self.add_log(f"Error handling drop: {e}", "normal")
+    
+    def handle_drop_bulk(self, event):
+        """Handle drag & drop for bulk download text area."""
+        try:
+            # Get dropped data
+            if hasattr(event, 'data'):
+                data = event.data
+            else:
+                data = event
+            
+            # Parse file paths
+            files = parse_dropped_files(data)
+            
+            if not files:
+                return
+            
+            all_urls = []
+            
+            # Process all dropped files/URLs
+            for item in files:
+                if os.path.exists(item) and os.path.isfile(item):
+                    # Read URLs from file
+                    urls = read_urls_from_file(item)
+                    all_urls.extend(urls)
+                    if urls:
+                        self.add_log(f"Loaded {len(urls)} URLs from: {os.path.basename(item)}", "normal")
+                elif is_valid_url(item):
+                    # Direct URL
+                    all_urls.append(item)
+            
+            # Add URLs to text area
+            if all_urls:
+                current_text = self.bulk_urls_text.get("1.0", tk.END).strip()
+                if current_text:
+                    self.bulk_urls_text.insert(tk.END, "\n")
+                self.bulk_urls_text.insert(tk.END, "\n".join(all_urls))
+                self.add_log(f"Added {len(all_urls)} URLs from drag & drop", "normal")
+        except Exception as e:
+            self.add_log(f"Error handling drop: {e}", "normal")
+    
+    def export_history_csv(self):
+        """Export download history to CSV file."""
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+            initialfile=f"vk_download_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        )
+        
+        if file_path:
+            if self.db.export_history_csv(file_path):
+                messagebox.showinfo(self.tr("export"), self.tr("export_success"))
+                self.add_log(f"History exported to CSV: {file_path}", "minimal")
+            else:
+                messagebox.showerror(self.tr("error"), self.tr("export_failed"))
+    
+    def export_history_json(self):
+        """Export download history to JSON file."""
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".json",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+            initialfile=f"vk_download_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        )
+        
+        if file_path:
+            if self.db.export_history_json(file_path):
+                messagebox.showinfo(self.tr("export"), self.tr("export_success"))
+                self.add_log(f"History exported to JSON: {file_path}", "minimal")
+            else:
+                messagebox.showerror(self.tr("error"), self.tr("export_failed"))
     
     def add_log(self, message, level="normal"):
         level_priority = {"minimal": 1, "normal": 2, "detailed": 3}

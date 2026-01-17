@@ -40,6 +40,13 @@ env/
 # Data files (user settings and database)
 data/
 
+# Temporary download files
+*.part
+
+# Exported history files
+*_history_*.csv
+*_history_*.json
+
 # OS
 .DS_Store
 Thumbs.db
